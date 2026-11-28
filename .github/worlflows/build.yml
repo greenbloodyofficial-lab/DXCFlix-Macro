@@ -1,0 +1,70 @@
+name: Build DXCFLIX STUDIO APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract every zip in the repo
+        run: |
+          mkdir -p _unzipped
+          find . -name '*.zip' -not -path './.git/*' -not -path './_unzipped/*' | while read -r z; do
+            echo "Extracting: $z"
+            unzip -oq "$z" -d "_unzipped/$(basename "$z" .zip)"
+          done
+          echo "--- extracted tree ---"
+          find _unzipped -maxdepth 3 | head -60
+
+      - name: Find the Android project
+        id: loc
+        run: |
+          if [ -f settings.gradle ]; then
+            DIR="."
+          else
+            DIR=$(find . -name settings.gradle -not -path './.git/*' -not -path '*/__MACOSX/*' | head -n 1 | xargs -r dirname)
+          fi
+          if [ -z "$DIR" ]; then
+            echo "::error::settings.gradle not found anywhere in the repo or in the zip."
+            find . -not -path './.git/*' | head -80
+            exit 1
+          fi
+          echo "Project directory: $DIR"
+          ls -la "$DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build debug APK
+        working-directory: ${{ steps.loc.outputs.dir }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DXCFLIX-STUDIO-debug-apk
+          path: ${{ steps.loc.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
